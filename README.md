@@ -4,6 +4,10 @@ A small Python tool that reads an invoice and gives back the details as clean JS
 
 I made this to practise one habit: don't trust what a model returns until you've checked it.
 
+**Live demo:** https://invoice-extractor-kmqo.onrender.com
+
+It runs on a free server, so the first visit after a quiet spell can take about a minute. You need your own Gemini API key; the page shows how to get a free one. Use the samples or made-up invoices.
+
 ## What it does
 
 - Reads `.txt`, `.pdf`, `.png`, `.jpg` and `.webp` invoices
