@@ -1,0 +1,13 @@
+NORTHWIND CLOUD SERVICES
+Invoice #: NCS-88213
+Invoice date: 2026-02-03
+All amounts in USD
+
+Item                          Qty   Unit price   Amount
+Compute instance (monthly)      3      120.00     360.00
+Managed database (monthly)      1      210.00     210.00
+Support plan                    1       75.00      75.00
+
+Subtotal                                          645.00
+Tax (8%)                                           51.60
+Total due                                         700.00

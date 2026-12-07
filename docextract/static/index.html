@@ -1,0 +1,697 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invoice Extractor</title>
+<style>
+  :root {
+    --page: #f5f6f4; --panel: #fff; --line: #d9ddd8; --line-soft: #e9ece8;
+    --ink: #1b2120; --muted: #616a66; --accent: #1d6b57; --accent-soft: #e6f2ee;
+    --ok: #2d6a39; --ok-soft: #eaf3ec; --bad: #98291b; --bad-soft: #f8e9e6;
+    --edited: #fff6d6;
+    --approved: var(--ok); --rejected: var(--bad); --review: #8a5800;
+    --mono: Consolas, "Cascadia Mono", "Courier New", monospace;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.45 "Segoe UI", system-ui, -apple-system, sans-serif; background: var(--page); color: var(--ink); }
+  button, input, select { font: inherit; color: inherit; }
+  [hidden] { display: none !important; }
+  .num, .mono { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+  .num { text-align: right; }
+  .muted { color: var(--muted); }
+
+  /* Top bar */
+  .topbar { background: #fff; border-bottom: 1px solid var(--line); padding: 10px 24px; display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
+  .topbar b { font-size: 15px; }
+  .topbar span { color: var(--muted); font-size: 13px; }
+  .toolbar { margin-left: auto; display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+  .file-pick { display: flex; border: 1px solid #c6ccc7; border-radius: 3px; background: #fff; max-width: 320px; min-width: 0; }
+  .file-pick button { border: 0; border-right: 1px solid #c6ccc7; background: #f3f4f1; padding: 6px 12px; cursor: pointer; white-space: nowrap; }
+  .file-pick span { padding: 6px 10px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted); }
+  .file-pick.has-file span { color: var(--ink); }
+  .file-pick.over { border-color: var(--accent); background: var(--accent-soft); }
+  select, input[type=text], input[type=number] { padding: 6px 8px; border: 1px solid #c6ccc7; border-radius: 3px; background: #fff; }
+  input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+  .btn { border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 3px; padding: 6px 16px; cursor: pointer; font-weight: 600; white-space: nowrap; }
+  .btn:disabled { opacity: .5; cursor: not-allowed; }
+  .btn.plain { background: #fff; color: var(--ink); border-color: #c6ccc7; font-weight: 500; }
+
+  /* Workspace: document on the left, data on the right */
+  .workspace { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr); gap: 16px; padding: 16px 24px 32px; max-width: 1400px; margin: 0 auto; align-items: start; }
+  .panel { background: var(--panel); border: 1px solid var(--line); }
+  .panel + .panel { margin-top: 16px; }
+  .panel-head { padding: 9px 14px; border-bottom: 1px solid var(--line-soft); display: flex; justify-content: space-between; align-items: center; gap: 10px; flex-wrap: wrap; }
+  .panel-head h2 { font-size: 13px; margin: 0; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); font-weight: 600; }
+  .panel-body { padding: 14px; }
+  .document { position: sticky; top: 16px; }
+  .doc-text { font-family: var(--mono); font-size: 12.5px; white-space: pre; margin: 0; background: #fafbf9; border: 1px solid var(--line-soft); padding: 12px; max-height: 70vh; overflow: auto; }
+  .doc-img { max-width: 100%; display: block; border: 1px solid var(--line-soft); }
+  .doc-pdf { width: 100%; height: 70vh; border: 1px solid var(--line-soft); }
+  .empty { padding: 36px 14px; text-align: center; color: var(--muted); }
+
+  /* Editable fields */
+  .fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+  .fields label { display: block; font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 3px; }
+  .fields input { width: 100%; }
+  input.edited { background: var(--edited); border-color: #d9b84a; }
+  .legend { font-size: 12px; color: var(--muted); }
+  .legend i { display: inline-block; width: 12px; height: 12px; background: var(--edited); border: 1px solid #d9b84a; vertical-align: -2px; margin-right: 4px; }
+
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line-soft); vertical-align: middle; }
+  th { font-size: 12px; color: var(--muted); font-weight: 600; }
+  td input { width: 100%; min-width: 60px; }
+  td.desc { width: 46%; }
+  td.desc input { min-width: 160px; }
+  .table-wrap { overflow-x: auto; }
+  tr.bad td { background: var(--bad-soft); }
+  .mark { display: inline-block; min-width: 42px; font-family: var(--mono); font-size: 11px; font-weight: 700; text-align: center; padding: 2px 0; border-radius: 2px; }
+  .mark.pass { background: var(--ok-soft); color: var(--ok); }
+  .mark.fail { background: var(--bad-soft); color: var(--bad); }
+
+  .verdict { border-left: 4px solid; padding: 9px 14px; display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .verdict.ok { border-color: var(--ok); background: var(--ok-soft); color: var(--ok); }
+  .verdict.bad { border-color: var(--bad); background: var(--bad-soft); color: var(--bad); }
+  .warnings { margin: 8px 0 0; padding-left: 20px; color: var(--bad); }
+  .error-box { border-left: 4px solid var(--bad); background: var(--bad-soft); color: var(--bad); padding: 10px 14px; }
+  .actions { display: flex; gap: 8px; flex-wrap: wrap; }
+  pre.json { font-family: var(--mono); font-size: 12px; background: #fafbf9; border: 1px solid var(--line-soft); padding: 10px; max-height: 260px; overflow: auto; margin: 10px 0 0; }
+  .spinner { width: 14px; height: 14px; border: 2px solid var(--accent-soft); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; display: inline-block; vertical-align: -2px; margin-right: 8px; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+
+  /* Gemini key: sidebar status */
+  .key-chip { display: flex; align-items: center; gap: 8px; width: calc(100% - 36px); margin: 14px 18px 0; padding: 7px 10px; background: #fff; border: 1px solid var(--line); border-radius: 3px; cursor: pointer; text-align: left; font-size: 12px; }
+  .key-chip:hover { border-color: var(--accent); }
+  .key-chip b { display: block; font-size: 12px; }
+  .key-chip small { color: var(--muted); }
+  .key-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--approved); }
+  .key-chip.no-key .key-dot { background: var(--review); animation: key-pulse 1.6s ease-out infinite; }
+  @keyframes key-pulse { 0% { box-shadow: 0 0 0 0 rgba(138, 88, 0, .45); } 100% { box-shadow: 0 0 0 7px rgba(138, 88, 0, 0); } }
+
+  /* Gemini key: setup dialog */
+  .setup { width: min(560px, calc(100vw - 24px)); padding: 0; overflow-x: hidden; border: 1px solid var(--line); border-radius: 4px; color: var(--ink); background: #fff; box-shadow: 0 18px 50px rgba(20, 24, 30, .18); }
+  .setup[open] { animation: setup-in .28s cubic-bezier(.2, .8, .2, 1); }
+  .setup::backdrop { background: rgba(28, 31, 36, .42); animation: fade-in .28s ease; }
+  @keyframes setup-in { from { opacity: 0; transform: translateY(10px) scale(.97); } }
+  @keyframes fade-in { from { opacity: 0; } }
+  .setup-head { display: flex; justify-content: space-between; gap: 12px; padding: 16px 18px 0; }
+  .setup-head h2 { margin: 0; font-size: 17px; }
+  .setup-head p { margin: 2px 0 0; color: var(--muted); }
+  .setup-close { border: 0; background: none; font-size: 22px; line-height: 1; color: var(--muted); cursor: pointer; padding: 0 4px; height: fit-content; }
+  .setup-close:hover { color: var(--ink); }
+
+  .setup-steps { list-style: none; display: grid; grid-template-columns: repeat(3, 1fr); margin: 16px 18px 0; padding: 0; position: relative; }
+  .setup-steps::before, .setup-fill { content: ""; position: absolute; top: 11px; left: 16.66%; height: 2px; background: var(--line); width: 66.66%; }
+  .setup-fill { background: var(--accent); width: 0; transition: width .45s cubic-bezier(.4, 0, .2, 1); }
+  .setup-steps li[data-step] { position: relative; display: flex; flex-direction: column; align-items: center; gap: 4px; font-size: 12px; color: var(--muted); }
+  .setup-steps .step-dot { width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: #fff; border: 2px solid var(--line); font: 700 11px var(--mono); color: var(--muted); transition: background .3s, border-color .3s, color .3s, transform .3s; z-index: 1; }
+  .setup-steps li[data-step].active { color: var(--ink); font-weight: 600; }
+  .setup-steps li[data-step].active .step-dot { border-color: var(--accent); color: var(--accent); transform: scale(1.12); }
+  .setup-steps li[data-step].done .step-dot { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+  .setup-pane { padding: 18px; }
+  .setup-pane.forward { animation: pane-forward .32s cubic-bezier(.2, .8, .2, 1); }
+  .setup-pane.back { animation: pane-back .32s cubic-bezier(.2, .8, .2, 1); }
+  @keyframes pane-forward { from { opacity: 0; transform: translateX(28px); } }
+  @keyframes pane-back { from { opacity: 0; transform: translateX(-28px); } }
+  .setup-pane p { margin: 0 0 10px; }
+  .setup-list { list-style: none; margin: 12px 0; padding: 0; counter-reset: setup; }
+  .setup-list li { counter-increment: setup; display: grid; grid-template-columns: 26px minmax(0, 1fr); gap: 8px; padding: 8px 0; border-bottom: 1px solid var(--line-soft); animation: rise .4s both; animation-delay: calc(var(--i) * 80ms + 120ms); }
+  .setup-list li:last-child { border-bottom: 0; }
+  .setup-list li::before { content: counter(setup); font: 700 12px var(--mono); color: var(--accent); background: var(--accent-soft); border-radius: 3px; height: 22px; display: grid; place-items: center; }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } }
+  .setup-pane a { color: var(--accent); font-weight: 600; }
+  .setup-note { font-size: 12px; color: var(--muted); background: #fafaf7; border: 1px solid var(--line-soft); padding: 9px 11px; margin-top: 12px; }
+  .setup-actions { display: flex; justify-content: space-between; gap: 8px; margin-top: 16px; flex-wrap: wrap; }
+  .setup-actions .right { display: flex; gap: 8px; margin-left: auto; }
+
+  .key-field { display: flex; border: 1px solid #c9cac2; border-radius: 3px; background: #fff; }
+  .key-field:focus-within { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
+  .key-field input { flex: 1; min-width: 0; border: 0; padding: 8px 10px; font-family: var(--mono); outline: none; background: none; }
+  .key-field button { border: 0; border-left: 1px solid #c9cac2; background: #f4f4f0; padding: 0 12px; cursor: pointer; font-size: 12px; }
+  .key-field.shake { animation: shake .4s; border-color: var(--rejected); }
+  @keyframes shake { 20%, 60% { transform: translateX(-6px); } 40%, 80% { transform: translateX(6px); } }
+  .remember { display: flex; gap: 8px; align-items: flex-start; margin: 12px 0 0; font-weight: 400; color: var(--ink); font-size: 13px; cursor: pointer; }
+  .remember input { margin-top: 3px; }
+  .key-test { min-height: 22px; margin-top: 10px; font-size: 13px; }
+  .key-test .error-box { margin-top: 0; animation: rise .25s both; }
+
+  .setup-done { text-align: center; padding: 6px 0 2px; }
+  .setup-done svg { width: 64px; height: 64px; }
+  .setup-done circle { fill: none; stroke: var(--approved); stroke-width: 3; stroke-dasharray: 151; stroke-dashoffset: 151; animation: draw .6s ease-out forwards; }
+  .setup-done path { fill: none; stroke: var(--approved); stroke-width: 4; stroke-linecap: round; stroke-linejoin: round; stroke-dasharray: 40; stroke-dashoffset: 40; animation: draw .35s .5s ease-out forwards; }
+  @keyframes draw { to { stroke-dashoffset: 0; } }
+  .setup-done h3 { margin: 8px 0 2px; font-size: 16px; color: var(--approved); animation: rise .35s .7s both; }
+  .setup-done p { color: var(--muted); animation: rise .35s .8s both; }
+
+  @media (prefers-reduced-motion: reduce) {
+    .setup[open], .setup::backdrop, .setup-pane.forward, .setup-pane.back, .setup-list li, .key-field.shake,
+    .setup-done h3, .setup-done p, .key-chip.no-key .key-dot { animation: none; }
+    .setup-done circle, .setup-done path { animation: none; stroke-dashoffset: 0; }
+    .setup-fill, .setup-steps .step-dot { transition: none; }
+  }
+
+  /* Gemini key chip sits in the top bar on this page */
+  .topbar .key-chip { width: auto; margin: 0; padding: 5px 10px; }
+  .setup label[for] { display: block; font-size: 12px; color: var(--muted); font-weight: 600; margin-bottom: 4px; }
+
+
+  /* Public demo notice (DEMO_MODE=1) */
+  .demo-banner { background: #fbf3e2; color: #8a5800; border: 1px solid #ecd9b0; border-left: 4px solid #8a5800; padding: 9px 14px; margin-bottom: 16px; font-size: 13px; }
+  .workspace > .demo-banner { grid-column: 1 / -1; margin-bottom: 0; }
+
+  @media (max-width: 960px) {
+    .workspace { grid-template-columns: minmax(0, 1fr); padding: 12px; }
+    .document { position: static; }
+    .doc-pdf { height: 420px; }
+    .toolbar { margin-left: 0; width: 100%; }
+  }
+  @media (max-width: 560px) {
+    .topbar { padding: 10px 12px; }
+    .fields { grid-template-columns: minmax(0, 1fr); }
+    .file-pick { max-width: none; flex: 1 1 100%; }
+    .toolbar select, .toolbar .btn { flex: 1 1 auto; }
+  }
+</style>
+</head>
+<body>
+<header class="topbar">
+  <div>
+    <b>Invoice Extractor</b>
+    <span>Gemini reads the invoice. The numbers are added up again. You can correct anything.</span>
+  </div>
+  <div class="toolbar">
+    <div class="file-pick" id="drop">
+      <button type="button" id="pick">Choose file…</button>
+      <span id="file-name">or drop an invoice here</span>
+    </div>
+    <input id="file" type="file" accept=".txt,.md,.pdf,.png,.jpg,.jpeg,.webp" hidden>
+    <select id="sample" aria-label="Load a sample"><option value="">Load a sample…</option></select>
+    <button class="btn" id="submit" disabled>Extract</button>
+    <button class="key-chip" id="key-chip" type="button" aria-haspopup="dialog">
+      <span class="key-dot"></span>
+      <span><b id="key-chip-title">Checking key…</b><small id="key-chip-detail"></small></span>
+    </button>
+  </div>
+</header>
+
+<div class="workspace">
+  <div class="demo-banner" id="demo-banner" role="note" hidden>
+    <b>Public demo.</b> Nothing you upload is saved on this server, but it is sent to Google Gemini with your key.
+    Use the samples or made-up invoices, not real ones. The first load after a quiet spell can take a minute while the free server wakes up.
+  </div>
+  <section class="document panel">
+    <div class="panel-head"><h2>Document</h2><span class="muted" id="doc-name"></span></div>
+    <div class="panel-body" id="document"><div class="empty">Choose an invoice or load a sample.</div></div>
+  </section>
+  <section id="result">
+    <div class="panel"><div class="empty">The extracted fields will show here, ready to check and correct.</div></div>
+  </section>
+</div>
+
+<!-- Gemini key setup -->
+<dialog class="setup" id="key-setup" aria-labelledby="setup-title">
+  <div class="setup-head">
+    <div>
+      <h2 id="setup-title">Connect a Gemini API key</h2>
+      <p>This project sends each invoice to Google Gemini to read it.</p>
+    </div>
+    <button class="setup-close" id="setup-close" type="button" aria-label="Close">&times;</button>
+  </div>
+  <ol class="setup-steps" aria-label="Setup steps">
+    <li class="setup-fill" id="setup-fill" aria-hidden="true"></li>
+    <li data-step="1"><span class="step-dot">1</span>Get a key</li>
+    <li data-step="2"><span class="step-dot">2</span>Paste and test</li>
+    <li data-step="3"><span class="step-dot">3</span>Ready</li>
+  </ol>
+
+  <section class="setup-pane" data-pane="1">
+    <p>Gemini needs an API key, which links the usage to a Google account. A free key is enough to try this project.</p>
+    <ol class="setup-list">
+      <li style="--i:0"><span>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener noreferrer">Google AI Studio &rarr; API keys</a> in a new tab.</span></li>
+      <li style="--i:1"><span>Sign in with a Google account.</span></li>
+      <li style="--i:2"><span>Press <b>Create API key</b>, then copy the key it shows.</span></li>
+      <li style="--i:3"><span>Come back here and paste it in the next step.</span></li>
+    </ol>
+    <div class="setup-note" id="server-key-note" hidden>This server already has a key in <span class="mono">.env</span>. You only need this if you want to use your own key instead.</div>
+    <div class="setup-actions">
+      <span></span>
+      <div class="right"><button class="btn" type="button" data-go="2">I have a key &rarr;</button></div>
+    </div>
+  </section>
+
+  <section class="setup-pane" data-pane="2" hidden>
+    <label for="key-input">Gemini API key</label>
+    <div class="key-field" id="key-field">
+      <input id="key-input" type="password" autocomplete="off" spellcheck="false" placeholder="Paste your key here">
+      <button type="button" id="key-reveal" aria-pressed="false">Show</button>
+    </div>
+    <label class="remember"><input type="checkbox" id="key-remember">
+      <span>Remember on this device<br><span class="muted" style="font-size:12px">Off: forgotten when you close this tab. On: kept in this browser until you press Forget key.</span></span>
+    </label>
+    <div class="setup-note">Where the key goes: it stays in your browser and is sent with each request to this server, which passes it to Google for that request only. It is not written to the log or to disk.</div>
+    <div class="key-test" id="key-test" aria-live="polite"></div>
+    <div class="setup-actions">
+      <button class="btn plain" type="button" data-go="1">&larr; Back</button>
+      <div class="right">
+        <button class="btn plain" type="button" id="key-forget" hidden>Forget key</button>
+        <button class="btn" type="button" id="key-test-button">Test key</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="setup-pane" data-pane="3" hidden>
+    <div class="setup-done">
+      <svg viewBox="0 0 52 52" aria-hidden="true"><circle cx="26" cy="26" r="24"/><path d="M15 27l7 7 15-15"/></svg>
+      <h3>Key works</h3>
+      <p id="setup-done-detail"></p>
+    </div>
+    <div class="setup-actions">
+      <button class="btn plain" type="button" data-go="2">Change key</button>
+      <div class="right"><button class="btn" type="button" id="setup-finish">Start extracting</button></div>
+    </div>
+  </section>
+</dialog>
+
+<script>
+// Opened by double-clicking the file? Then there is no server behind the page,
+// so uploads can't work. Say so plainly instead of showing a confusing error.
+if (!location.protocol.startsWith("http")) {
+  document.addEventListener("DOMContentLoaded", () => {
+    const box = document.createElement("div");
+    box.style.cssText = "background:#f8e9e6;color:#98291b;padding:14px 18px;font:14px/1.5 'Segoe UI',system-ui,sans-serif;border-bottom:1px solid #e9c6bf";
+    const title = document.createElement("strong");
+    title.textContent = "This page was opened as a file, so it can't reach the server.";
+    const help = document.createElement("div");
+    help.textContent = "In Command Prompt, go to the project folder, run: .venv\\Scripts\\activate.bat  then  uvicorn docextract.api:app --reload  then open http://localhost:8000";
+    box.append(title, help);
+    document.body.prepend(box);
+  });
+}
+</script>
+<script>
+// ---------- helpers ----------
+// Every piece of invoice text goes in through textContent, never as HTML.
+function el(tag, text, className) {
+  const node = document.createElement(tag);
+  if (text !== undefined && text !== null) node.textContent = text;
+  if (className) node.className = className;
+  return node;
+}
+const money = (value, currency) => value === null || value === undefined
+  ? null : Number(value).toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + (currency ? " " + currency : "");
+
+async function getJSON(url, options) {
+  const response = await fetch(url, options);
+  let body = null;
+  try { body = await response.json(); } catch { /* not JSON */ }
+  if (!response.ok) {
+    const error = new Error((body && body.detail) || response.statusText);
+    error.status = response.status;
+    throw error;
+  }
+  return body;
+}
+
+function panel(title, ...children) {
+  const box = el("div", null, "panel");
+  const head = el("div", null, "panel-head");
+  head.append(el("h2", title));
+  const body = el("div", null, "panel-body");
+  body.append(...children);
+  box.append(head, body);
+  return box;
+}
+
+// ---------- Gemini key setup ----------
+// The key is kept in the browser (sessionStorage, or localStorage if "remember" is ticked)
+// and sent as the X-Gemini-Key header. The server uses it for that request only.
+const KEY_NAME = "gemini-key";
+const keySetup = document.getElementById("key-setup");
+let keyState = { server_key: false, model: "" };
+let setupStep = 1;
+
+const savedKey = () => sessionStorage.getItem(KEY_NAME) || localStorage.getItem(KEY_NAME);
+const keyHeaders = () => (savedKey() ? { "X-Gemini-Key": savedKey() } : {});
+
+function saveKey(key, remember) {
+  forgetKey();
+  (remember ? localStorage : sessionStorage).setItem(KEY_NAME, key);
+}
+
+function forgetKey() {
+  sessionStorage.removeItem(KEY_NAME);
+  localStorage.removeItem(KEY_NAME);
+}
+
+function drawKeyStatus() {
+  const chip = document.getElementById("key-chip");
+  let title = "No Gemini key yet";
+  let detail = "Press to set one up";
+  if (savedKey()) {
+    title = "Using your key";
+    detail = localStorage.getItem(KEY_NAME) ? "Saved on this device" : "For this tab only";
+  } else if (keyState.server_key) {
+    title = "Using the key in .env";
+    detail = "Press to use your own";
+  }
+  chip.classList.toggle("no-key", !savedKey() && !keyState.server_key);
+  document.getElementById("key-chip-title").textContent = title;
+  document.getElementById("key-chip-detail").textContent = detail;
+}
+
+function showSetupStep(step) {
+  const direction = step >= setupStep ? "forward" : "back";
+  setupStep = step;
+  keySetup.querySelectorAll(".setup-pane").forEach(pane => {
+    const isCurrent = Number(pane.dataset.pane) === step;
+    pane.hidden = !isCurrent;
+    pane.classList.remove("forward", "back");
+    if (isCurrent) {
+      void pane.offsetWidth;  // restart the slide-in animation
+      pane.classList.add(direction);
+    }
+  });
+  keySetup.querySelectorAll(".setup-steps li[data-step]").forEach(item => {
+    const n = Number(item.dataset.step);
+    item.classList.toggle("active", n === step);
+    item.classList.toggle("done", n < step);
+    item.querySelector(".step-dot").textContent = n < step ? "\u2713" : n;
+  });
+  document.getElementById("setup-fill").style.width = (step - 1) * 33.33 + "%";
+  document.getElementById("key-forget").hidden = !savedKey();
+  if (step === 2) document.getElementById("key-input").focus();
+}
+
+function openKeySetup(message) {
+  document.getElementById("server-key-note").hidden = !keyState.server_key;
+  document.getElementById("key-test").replaceChildren(message ? el("div", message, "error-box") : "");
+  document.getElementById("key-remember").checked = Boolean(localStorage.getItem(KEY_NAME));
+  if (!keySetup.open) keySetup.showModal();
+  setupStep = 1;
+  showSetupStep(message ? 2 : 1);
+}
+
+async function testKey() {
+  const input = document.getElementById("key-input");
+  const field = document.getElementById("key-field");
+  const result = document.getElementById("key-test");
+  const button = document.getElementById("key-test-button");
+  const key = input.value.trim();
+  field.classList.remove("shake");
+  if (!key) {
+    void field.offsetWidth;
+    field.classList.add("shake");
+    result.replaceChildren(el("div", "Paste a key first.", "error-box"));
+    return;
+  }
+  button.disabled = true;
+  result.replaceChildren(el("span", null, "spinner"), "Asking Google whether this key works\u2026");
+  try {
+    const answer = await getJSON("/setup/check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ api_key: key }),
+    });
+    const remember = document.getElementById("key-remember").checked;
+    saveKey(key, remember);
+    input.value = "";
+    result.replaceChildren();
+    document.getElementById("setup-done-detail").textContent =
+      `Using ${answer.model}. ` + (remember ? "Saved in this browser until you press Forget key." : "Kept for this tab only.");
+    drawKeyStatus();
+    showSetupStep(3);
+  } catch (error) {
+    void field.offsetWidth;
+    field.classList.add("shake");
+    result.replaceChildren(el("div", error.message, "error-box"));
+  } finally {
+    button.disabled = false;
+  }
+}
+
+async function loadKeySetup() {
+  keyState = await getJSON("/setup");
+  document.getElementById("demo-banner").hidden = !keyState.demo;
+  drawKeyStatus();
+  if (!keyState.server_key && !savedKey()) openKeySetup();
+}
+
+keySetup.querySelectorAll("[data-go]").forEach(button =>
+  button.addEventListener("click", () => showSetupStep(Number(button.dataset.go))));
+document.getElementById("key-chip").addEventListener("click", () => openKeySetup());
+document.getElementById("setup-close").addEventListener("click", () => keySetup.close());
+document.getElementById("setup-finish").addEventListener("click", () => keySetup.close());
+document.getElementById("key-test-button").addEventListener("click", testKey);
+document.getElementById("key-input").addEventListener("keydown", event => { if (event.key === "Enter") testKey(); });
+document.getElementById("key-reveal").addEventListener("click", event => {
+  const input = document.getElementById("key-input");
+  const showing = input.type === "text";
+  input.type = showing ? "password" : "text";
+  event.target.textContent = showing ? "Show" : "Hide";
+  event.target.setAttribute("aria-pressed", String(!showing));
+});
+document.getElementById("key-forget").addEventListener("click", () => {
+  forgetKey();
+  drawKeyStatus();
+  showSetupStep(2);
+  document.getElementById("key-test").replaceChildren(el("div", "Key removed from this browser.", "muted"));
+});
+
+// ---------- choosing a file ----------
+let chosenFile = null;
+const drop = document.getElementById("drop");
+const fileInput = document.getElementById("file");
+const submit = document.getElementById("submit");
+
+function chooseFile(file) {
+  chosenFile = file;
+  document.getElementById("file-name").textContent = file ? file.name : "or drop an invoice here";
+  drop.classList.toggle("has-file", Boolean(file));
+  submit.disabled = !file;
+  if (file) previewView(file);
+}
+document.getElementById("pick").addEventListener("click", () => fileInput.click());
+fileInput.addEventListener("change", () => { document.getElementById("sample").value = ""; chooseFile(fileInput.files[0]); });
+drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); chooseFile(e.dataTransfer.files[0]); });
+
+async function loadSamples() {
+  const select = document.getElementById("sample");
+  for (const name of await (await fetch("/samples")).json()) {
+    const option = el("option", name.replace(/\.txt$/, "").replaceAll("_", " "));
+    option.value = name;
+    select.append(option);
+  }
+  select.addEventListener("change", async () => {
+    if (!select.value) return;
+    const text = await (await fetch("/samples/" + encodeURIComponent(select.value))).text();
+    chooseFile(new File([text], select.value, { type: "text/plain" }));
+  });
+}
+
+// The document as it was uploaded, so fields can be compared against it.
+async function previewView(file) {
+  const box = document.getElementById("document");
+  document.getElementById("doc-name").textContent = file.name;
+  if (file.type === "application/pdf") {
+    const frame = el("iframe", null, "doc-pdf"); frame.src = URL.createObjectURL(file); frame.title = "Invoice preview";
+    box.replaceChildren(frame);
+  } else if (file.type.startsWith("image/")) {
+    const image = el("img", null, "doc-img"); image.src = URL.createObjectURL(file); image.alt = "Invoice preview";
+    box.replaceChildren(image);
+  } else {
+    box.replaceChildren(el("pre", await file.text(), "doc-text"));
+  }
+}
+
+// ---------- extracting ----------
+let originalInvoice = null;  // what Gemini returned
+let currentInvoice = null;   // what Gemini returned, plus any corrections
+
+submit.addEventListener("click", async () => {
+  const result = document.getElementById("result");
+  const form = new FormData();
+  form.append("file", chosenFile);
+  submit.disabled = true;
+  const waiting = el("div", null, "empty");
+  waiting.append(el("span", null, "spinner"), "Reading the invoice with Gemini…");
+  result.replaceChildren(panel("Extracted data", waiting));
+  try {
+    const body = await getJSON("/extract", { method: "POST", body: form, headers: keyHeaders() });
+    originalInvoice = structuredClone(body.invoice);
+    currentInvoice = structuredClone(body.invoice);
+    result.replaceChildren(...invoiceView());
+    drawChecks(body.warnings, body.checks);
+  } catch (error) {
+    if (error.status === 401) openKeySetup(error.message);
+    result.replaceChildren(el("div", "Could not read this invoice: " + error.message, "error-box"));
+  } finally {
+    submit.disabled = !chosenFile;
+  }
+});
+
+function invoiceView() {
+  const fields = el("div", null, "fields");
+  for (const [key, labelText, type] of [
+    ["vendor_name", "Vendor", "text"], ["invoice_number", "Invoice no.", "text"],
+    ["invoice_date", "Date (YYYY-MM-DD)", "text"], ["currency", "Currency", "text"],
+    ["subtotal", "Subtotal", "number"], ["tax", "Tax", "number"], ["total", "Total", "number"],
+  ]) {
+    fields.append(fieldInput(labelText, currentInvoice, key, originalInvoice[key], type));
+  }
+  const legend = el("p", null, "legend");
+  legend.append(el("i"), "Changed by you. Number checks re-run as you type.");
+
+  return [
+    panel("Number checks", el("div", null, "")),
+    panel("Fields", fields, legend),
+    panel("Line items", itemsTable()),
+    panel("Export", exportView()),
+  ];
+}
+
+// One editable field. Marks itself when it differs from what Gemini read.
+function fieldInput(labelText, target, key, originalValue, type, compact = false) {
+  const input = el("input");
+  input.type = type;
+  if (type === "number") input.step = "any";
+  input.value = target[key] ?? "";
+  input.setAttribute("aria-label", labelText);
+  const markEdited = () => input.classList.toggle("edited", String(target[key] ?? "") !== String(originalValue ?? ""));
+  input.addEventListener("input", () => {
+    const raw = input.value.trim();
+    target[key] = raw === "" ? null : type === "number" ? Number(raw) : raw;
+    markEdited();
+    recheckInvoice();
+  });
+  if (compact) return input;
+  const box = el("div");
+  const label = el("label", labelText);
+  box.append(label, input);
+  return box;
+}
+
+function itemsTable() {
+  if (!currentInvoice.line_items.length) return el("p", "No line items were read.", "muted");
+  const wrap = el("div", null, "table-wrap");
+  const table = el("table");
+  const head = el("tr");
+  [["Item", ""], ["Qty", "num"], ["Unit price", "num"], ["Amount", "num"]].forEach(([t, c]) => head.append(el("th", t, c)));
+  table.appendChild(el("thead")).append(head);
+  const body = table.appendChild(el("tbody"));
+  currentInvoice.line_items.forEach((item, index) => {
+    const original = originalInvoice.line_items[index];
+    const row = el("tr");
+    for (const [key, type, cls] of [["description", "text", "desc"], ["quantity", "number", ""], ["unit_price", "number", ""], ["amount", "number", ""]]) {
+      const cell = el("td", null, cls);
+      cell.append(fieldInput(`Line ${index + 1} ${key.replace("_", " ")}`, item, key, original[key], type, true));
+      row.append(cell);
+    }
+    body.append(row);
+  });
+  wrap.append(table);
+  return wrap;
+}
+
+function numberChecksTable(checks) {
+  if (!checks.length) return el("p", "No numbers to check.", "muted");
+  const wrap = el("div", null, "table-wrap");
+  const table = el("table");
+  const head = el("tr");
+  [["Check", ""], ["Worked out", "num"], ["On invoice", "num"], ["", ""]].forEach(([t, c]) => head.append(el("th", t, c)));
+  table.appendChild(el("thead")).append(head);
+  const body = table.appendChild(el("tbody"));
+  for (const check of checks) {
+    const row = el("tr", null, check.ok ? "" : "bad");
+    const label = check.kind === "line" ? check.label + " (qty × price)" : check.label;
+    const result = el("td");
+    result.append(el("span", check.ok ? "PASS" : "FAIL", "mark " + (check.ok ? "pass" : "fail")));
+    row.append(el("td", label), el("td", money(check.computed), "num"), el("td", money(check.printed), "num"), result);
+    body.append(row);
+  }
+  wrap.append(table);
+  return wrap;
+}
+
+function drawChecks(warnings, checks) {
+  const body = document.querySelector("#result .panel .panel-body");
+  const verdict = el("div", null, "verdict " + (warnings.length ? "bad" : "ok"));
+  verdict.append(el("b", warnings.length ? `${warnings.length} problem${warnings.length > 1 ? "s" : ""} found` : "Everything adds up"),
+                 el("span", money(currentInvoice.total, currentInvoice.currency) ?? "no total", "mono"));
+  const list = el("ul", null, "warnings");
+  warnings.forEach(w => list.append(el("li", w)));
+  body.replaceChildren(verdict, ...(warnings.length ? [list] : []), numberChecksTable(checks));
+  const preview = document.getElementById("json-preview");
+  if (preview) preview.textContent = JSON.stringify(currentInvoice, null, 2);
+}
+
+// Re-run the checks on the server after a correction, once typing pauses.
+let recheckTimer = null;
+function recheckInvoice() {
+  clearTimeout(recheckTimer);
+  recheckTimer = setTimeout(async () => {
+    const response = await fetch("/check", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(currentInvoice),
+    });
+    if (!response.ok) return;  // half-typed value, e.g. an empty description
+    const body = await response.json();
+    drawChecks(body.warnings, body.checks);
+  }, 250);
+}
+
+// ---------- export ----------
+function downloadFile(filename, text, type) {
+  const link = el("a");
+  link.href = URL.createObjectURL(new Blob([text], { type }));
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
+function invoiceToCSV(invoice) {
+  const cell = value => {
+    let text = value === null || value === undefined ? "" : String(value);
+    // Text starting with = + - @ (or tab / CR) can run as a formula in a spreadsheet.
+    // A leading ' makes the spreadsheet show it as plain text. Numbers are left alone.
+    if (typeof value === "string" && /^[=+\-@\t\r]/.test(text)) text = "'" + text;
+    return /[",\n\r]/.test(text) ? '"' + text.replaceAll('"', '""') + '"' : text;
+  };
+  const header = ["vendor_name", "invoice_number", "invoice_date", "currency", "description", "quantity", "unit_price", "amount", "subtotal", "tax", "total"];
+  const rows = invoice.line_items.map(item => [invoice.vendor_name, invoice.invoice_number, invoice.invoice_date, invoice.currency,
+    item.description, item.quantity, item.unit_price, item.amount, invoice.subtotal, invoice.tax, invoice.total]);
+  return [header, ...rows].map(row => row.map(cell).join(",")).join("\n") + "\n";
+}
+
+function exportView() {
+  const baseName = () => (currentInvoice.invoice_number || "invoice").replace(/[^\w.-]+/g, "_");
+  const actions = el("div", null, "actions");
+  const copy = el("button", "Copy JSON", "btn plain");
+  const json = el("button", "Download JSON", "btn plain");
+  const csv = el("button", "Download CSV", "btn plain");
+  copy.addEventListener("click", async () => {
+    await navigator.clipboard.writeText(JSON.stringify(currentInvoice, null, 2));
+    copy.textContent = "Copied";
+    setTimeout(() => (copy.textContent = "Copy JSON"), 1500);
+  });
+  json.addEventListener("click", () => downloadFile(baseName() + ".json", JSON.stringify(currentInvoice, null, 2), "application/json"));
+  csv.addEventListener("click", () => downloadFile(baseName() + ".csv", invoiceToCSV(currentInvoice), "text/csv"));
+  actions.append(copy, json, csv);
+  const preview = el("pre", JSON.stringify(currentInvoice, null, 2), "json");
+  preview.id = "json-preview";
+  const note = el("p", "Exports include your corrections.", "legend");
+  const box = el("div");
+  box.append(actions, note, preview);
+  return box;
+}
+
+loadKeySetup();
+loadSamples();
+</script>
+</body>
+</html>

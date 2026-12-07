@@ -1,0 +1,16 @@
+SUNRISE OFFICE SUPPLIES
+12 Market Road, Chennai 600001
+
+INVOICE
+Invoice No: SOS-2026-0417
+Date: 14 March 2026
+Currency: INR
+
+Description              Qty   Rate     Amount
+A4 Paper Ream (500)       10   285.00   2850.00
+Ball Pens (box of 50)      4   220.00    880.00
+Stapler, heavy duty        2   450.00    900.00
+
+Subtotal                                4630.00
+GST 18%                                  833.40
+TOTAL                                   5463.40
